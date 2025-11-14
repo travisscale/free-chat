@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>free-chat</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/fuse.js/dist/fuse.min.js"></script>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; margin: 0; display: flex; flex-direction: column; height: 100vh; background-color: #f4f4f8; }
+        #username-modal { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background-color: rgba(0,0,0,0.7); display: flex; justify-content: center; align-items: center; z-index: 1000; }
+        #username-form { background: white; padding: 30px; border-radius: 8px; box-shadow: 0 4px 15px rgba(0,0,0,0.2); text-align: center; }
+        #username-input { font-size: 1.2em; padding: 10px; border-radius: 5px; border: 1px solid #ccc; }
+        #username-button { font-size: 1.2em; padding: 10px 20px; border: none; background: #007bff; color: white; border-radius: 5px; cursor: pointer; margin-top: 10px; }
+        #messages { list-style-type: none; margin: 0; padding: 15px; flex-grow: 1; overflow-y: auto; display: flex; flex-direction: column; }
+        .message-item { display: flex; flex-direction: column; margin-bottom: 15px; max-width: 75%; }
+        .message-bubble { padding: 10px 15px; border-radius: 18px; word-wrap: break-word; line-height: 1.4; width: fit-content; box-shadow: 0 1px 2px rgba(0,0,0,0.1); }
+        .message-content { color: black; }
+        .message-user { font-size: 0.8em; font-weight: bold; margin-bottom: 4px; padding: 0 10px; }
+        .strikethrough { text-decoration: line-through; color: #777; }
+        .message-item.right { align-self: flex-end; align-items: flex-end; }
+        .message-item.right .message-bubble { background-color: #ffffff; border-bottom-right-radius: 5px; }
+        .message-item.left { align-self: flex-start; align-items: flex-start; }
+        .message-item.left .message-bubble { background-color: #ffffff; border-bottom-left-radius: 5px; }
+        .message-item.system { align-self: center; max-width: 85%; }
+        .message-item.system .message-bubble { background-color: #e0e0e0; color: #555; text-align: center; }
+        
+        .progress-container { width: 200px; height: 20px; background-color: #ddd; border-radius: 10px; overflow: hidden; margin-top: 5px; }
+        .progress-bar { width: 0%; height: 100%; background-color: #4CAF50; text-align: center; line-height: 20px; color: white; transition: width 0.2s ease-in-out; }
+
+        #form-container { display: flex; padding: 10px; background: #fff; box-shadow: 0 -2px 10px rgba(0,0,0,0.05); align-items: center; }
+        #input { border: 1px solid #ccc; padding: 12px; flex-grow: 1; border-radius: 20px; margin: 0 5px; }
+        #send-button, #file-button, #emoji-button { background: #007bff; color: white; border: none; padding: 12px; border-radius: 50%; width: 44px; height: 44px; cursor: pointer; margin: 0 5px; display: flex; justify-content: center; align-items: center; }
+        #file-input { display: none; }
+        
+        #emoji-picker {
+            display: none; position: absolute; bottom: 65px; right: 15px; width: 320px;
+            max-width: calc(100vw - 30px); box-sizing: border-box; height: 350px;
+            background: white; border: 1px solid #ccc; border-radius: 8px;
+            box-shadow: 0 0 15px rgba(0,0,0,0.15); flex-direction: column; z-index: 100;
+        }
+        #emoji-categories { display: flex; padding: 5px; border-bottom: 1px solid #eee; background: #f9f9f9; flex-shrink: 0; }
+        .emoji-category-button { font-size: 1.5em; border: none; background: none; cursor: pointer; padding: 5px 8px; border-radius: 5px; opacity: 0.6; }
+        .emoji-category-button.active { background: #e0e0e0; opacity: 1; }
+        #emoji-list { flex-grow: 1; overflow-y: auto; padding: 8px; display: flex; flex-wrap: wrap; align-content: flex-start; }
+        .emoji { cursor: pointer; font-size: 1.8em; padding: 4px; border-radius: 5px; width: 38px; text-align: center; }
+        .emoji:hover { background-color: #f0f0f0; }
+
+        #search-container { display: flex; padding: 5px 10px; background: #f0f0f0; }
+        #search-input { border: 1px solid #ccc; padding: 10px; flex-grow: 1; border-radius: 20px; margin-right: 5px; }
+        #search-button { background: #555; color: white; border: none; padding: 10px; border-radius: 50%; width: 40px; height: 40px; cursor: pointer; display: flex; justify-content: center; align-items: center; }
+        .media-preview { max-width: 300px; max-height: 250px; border-radius: 10px; margin-top: 5px; }
+    </style>
+</head>
+<body>
+    <div id="username-modal"><div id="username-form"><h2>请输入您的昵称</h2><input id="username-input" autocomplete="off" maxlength="15" /><br><button id="username-button">进入聊天室</button></div></div>
+    <ul id="messages"></ul>
+    <div id="search-container">
+        <input id="search-input" autocomplete="off" placeholder="搜索昵称、消息或文件名..." />
+        <button id="search-button">🔍</button>
+    </div>
+    <div id="emoji-picker">
+        <div id="emoji-categories"></div>
+        <div id="emoji-list"></div>
+    </div>
+    <div id="form-container"><button id="file-button" onclick="document.getElementById('file-input').click()">📁</button><input type="file" id="file-input"/><button id="emoji-button">😀</button><input id="input" autocomplete="off" placeholder="输入消息..." /><button id="send-button">➤</button></div>
+
+<script>
+    const socket = io();
+    let username = '';
+    const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50MB
+
+    const messages = document.getElementById('messages');
+    let fullHistory = [];
+    let fuse;
+
+    // (All rendering, search, and file upload JavaScript remains the same)
+    function initializeSearch(history) {
+        const options = { includeScore: true, keys: ['user', 'msg', 'filename'] };
+        fuse = new Fuse(history, options);
+    }
+
+    document.getElementById('search-input').addEventListener('keyup', (e) => {
+        const query = e.target.value;
+        if (!query) { renderHistory(fullHistory); return; }
+        const results = fuse.search(query);
+        const filteredHistory = results.map(result => result.item);
+        renderHistory(filteredHistory);
+    });
+
+    function renderHistory(history) {
+        messages.innerHTML = '';
+        history.forEach(msg => addMessage(msg));
+    }
+
+    function addMessage(data, upload_id = null) {
+        const item = document.createElement('li');
+        item.classList.add('message-item');
+        if (upload_id) item.id = upload_id;
+        let userHTML = '', bubbleContentHTML = '';
+        if (data.type === 'system' || data.type === 'progress') {
+            item.classList.add('system');
+            const msg_text = data.type === 'progress' ? `正在上传: ${data.filename}` : (data.msg || '');
+            bubbleContentHTML = `<div class="message-content">${msg_text}</div>`;
+            if(data.type === 'progress') {
+                 bubbleContentHTML += `<div class="progress-container"><div class="progress-bar">0%</div></div>`;
+            }
+        } else {
+            const isSelf = data.user === username;
+            item.classList.add(isSelf ? 'right' : 'left');
+            userHTML = `<div class="message-user" style="color: ${isSelf ? '#007bff' : (data.color || '#333')};">${data.user}</div>`;
+            if (data.type === 'chat') {
+                bubbleContentHTML = `<div class="message-content">${data.msg || ''}</div>`;
+            } else if (data.type === 'file') {
+                const filename = data.filename || '未知文件';
+                const url = data.url;
+                const extension = filename.split('.').pop().toLowerCase();
+                if (['jpg', 'jpeg', 'png', 'gif', 'webp'].includes(extension)) {
+                    bubbleContentHTML = `<div class="message-content"><a href="${url}" target="_blank">${filename}</a><br><img src="${url}" class="media-preview" alt="${filename}"></div>`;
+                } else if (['mp4', 'webm', 'ogg'].includes(extension)) {
+                    bubbleContentHTML = `<div class="message-content"><a href="${url}" target="_blank">${filename}</a><br><video src="${url}" class="media-preview" controls></video></div>`;
+                } else if (['mp3', 'wav', 'ogg'].includes(extension)) {
+                    bubbleContentHTML = `<div class="message-content"><a href="${url}" target="_blank">${filename}</a><br><audio src="${url}" controls></audio></div>`;
+                } else {
+                    bubbleContentHTML = `<div class="message-content"><a href="${url}" target="_blank">文件: ${filename}</a></div>`;
+                }
+            }
+        }
+        item.innerHTML = `${userHTML}<div class="message-bubble">${bubbleContentHTML}</div>`;
+        if (data.type !== 'system' && data.strikethrough) {
+            const bubble = item.querySelector('.message-bubble'); const userDiv = item.querySelector('.message-user');
+            if (bubble) bubble.classList.add('strikethrough'); if (userDiv) userDiv.classList.add('strikethrough');
+        }
+        messages.appendChild(item);
+        messages.scrollTop = messages.scrollHeight;
+        return item;
+    }
+
+    document.getElementById('file-input').addEventListener('change', (event) => {
+        const file = event.target.files[0];
+        if (!file || !username) return;
+        if (file.size > MAX_FILE_SIZE) {
+            alert(`文件过大！单个文件不能超过 ${MAX_FILE_SIZE / 1024 / 1024}MB。`);
+            event.target.value = '';
+            return;
+        }
+        const upload_id = `upload-${Date.now()}-${file.name}`;
+        socket.emit('upload_start', { user: username, filename: file.name, upload_id: upload_id });
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('user', username);
+        formData.append('upload_id', upload_id);
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/http_upload', true);
+        xhr.upload.onprogress = function(e) {
+            if (e.lengthComputable) {
+                const percentComplete = Math.round((e.loaded / e.total) * 100);
+                socket.emit('upload_progress', { upload_id: upload_id, progress: percentComplete });
+            }
+        };
+        xhr.onload = function() {
+            if (xhr.status !== 200) {
+                alert(`上传失败: ${xhr.responseText}`);
+                const progressElement = document.getElementById(upload_id);
+                if(progressElement) progressElement.remove();
+            }
+        };
+        xhr.onerror = function() {
+             alert('网络错误，上传失败！');
+             const progressElement = document.getElementById(upload_id);
+             if(progressElement) progressElement.remove();
+        };
+        xhr.send(formData);
+        event.target.value = '';
+    });
+
+    socket.on('show_progress_bar', (data) => { addMessage({type: 'progress', user: data.user, filename: data.filename}, data.upload_id); });
+    socket.on('update_progress', (data) => {
+        const progressElement = document.getElementById(data.upload_id);
+        if (progressElement) {
+            const bar = progressElement.querySelector('.progress-bar');
+            if (bar) { bar.style.width = data.progress + '%'; bar.textContent = data.progress + '%'; }
+        }
+    });
+    socket.on('upload_complete', (data) => {
+        const progressElement = document.getElementById(data.upload_id);
+        if (progressElement) {
+            progressElement.remove();
+            addMessage(data.message);
+            fullHistory.push(data.message);
+            fuse.setCollection(fullHistory);
+        }
+    });
+    socket.on('join_success', (data) => { 
+        username = data.username; 
+        document.getElementById('username-modal').style.display = 'none'; 
+        fullHistory = data.history;
+        renderHistory(fullHistory); 
+        initializeSearch(fullHistory);
+        addMessage({ type: 'system', msg: `您已成功加入聊天室，昵称为 "${username}"` }); 
+    });
+    
+    // --- MODIFIED: Updated alert message for new server-side rules ---
+    socket.on('username_taken', () => alert('此昵称已被其他用户保留或正在使用，请换一个！\n(This nickname is reserved or currently in use by another user. Please choose another.)'));
+    
+    socket.on('storage_warning', (data) => { const currentMB = (data.current / 1024 / 1024).toFixed(1); const maxMB = (data.max / 1024 / 1024).toFixed(1); addMessage({ type: 'system', msg: `[系统警告] 存储空间已使用 ${currentMB}MB / ${maxMB}MB` }); });
+    socket.on('history_updated', (data) => { 
+        fullHistory = data.history;
+        renderHistory(fullHistory);
+        initializeSearch(fullHistory);
+    });
+    socket.on('chat_message', (data) => {
+        addMessage(data);
+        fullHistory.push(data);
+        fuse.setCollection(fullHistory);
+    });
+    socket.on('system_message', (data) => { 
+        if (data.msg && (data.msg.includes('加入了聊天室') || data.msg.includes('离开了聊天室'))) { return; }
+        data.type = 'system'; 
+        addMessage(data); 
+    });
+
+    function sendMessage() { 
+        const input = document.getElementById('input');
+        if (input.value && username) { 
+            socket.emit('new_message', { user: username, msg: input.value }); 
+            input.value = ''; 
+        } 
+    }
+    document.getElementById('send-button').addEventListener('click', sendMessage);
+    document.getElementById('input').addEventListener('keypress', (e) => { if (e.key === 'Enter') sendMessage(); });
+    
+    document.getElementById('username-button').addEventListener('click', () => { 
+        const name = document.getElementById('username-input').value.trim(); 
+        if (name) {
+            // =================================================================================
+            // === NOTE TO SERVER DEVELOPER: IMPLEMENT NICKNAME/IP RESTRICTIONS ON SERVER ===
+            // =================================================================================
+            // The logic below must be implemented in your server-side code (e.g., Node.js).
+            //
+            // 1. DATA STORAGE:
+            //    - You need a persistent key-value store for `nicknameHistory`. A simple JSON file
+            //      or a database (like SQLite, Redis, MongoDB) is perfect.
+            //      Format: { "nickname1": "192.168.1.10", "nickname2": "203.0.113.54", ... }
+            //    - You also need a temporary store for `activeUsers`.
+            //      Format: { "nickname1": { ip: "192.168.1.10", socketId: "..." } }
+            //
+            // 2. ON 'user_join' EVENT:
+            //    - Get the new user's IP address from the socket connection.
+            //      (e.g., in Socket.IO: `socket.handshake.address`)
+            //    - Get the desired `nickname` from the data sent by the client.
+            //
+            // 3. VALIDATION LOGIC:
+            //    a. Check if `nickname` exists in `activeUsers`:
+            //       - If yes, check if `activeUsers[nickname].ip` is DIFFERENT from the new user's IP.
+            //       - If the IPs are different, REJECT the connection by emitting 'username_taken'.
+            //
+            //    b. Check if `nickname` exists in the persistent `nicknameHistory`:
+            //       - If yes, check if `nicknameHistory[nickname]` is DIFFERENT from the new user's IP.
+            //       - If the IPs are different, REJECT the connection by emitting 'username_taken'.
+            //
+            // 4. ON SUCCESSFUL VALIDATION:
+            //    - If the nickname passes both checks (or doesn't exist in history):
+            //       - Add the user to `activeUsers`.
+            //       - If the nickname is NOT in `nicknameHistory`, add it and save the history file/database.
+            //         `nicknameHistory[nickname] = newUserIp;`
+            //       - Emit 'join_success' to the client.
+            //
+            // 5. ON DISCONNECT:
+            //    - Remember to remove the user from the `activeUsers` object when they disconnect.
+            //      The `nicknameHistory` should remain unchanged.
+            //
+            socket.emit('user_join', name); 
+        }
+    });
+
+    // (Emoji Picker setup and logic remains the same)
+    const emojiPicker = document.getElementById('emoji-picker');
+    const emojiButton = document.getElementById('emoji-button');
+    const input = document.getElementById('input');
+    const emojiCategoriesContainer = document.getElementById('emoji-categories');
+    const emojiListContainer = document.getElementById('emoji-list');
+    const emojis = {
+        'Smileys': ['😀', '😃', '😄', '😁', '😆', '😅', '😂', '🤣', '😊', '😇', '🙂', '🙃', '😉', '😌', '😍', '🥰', '😘', '😗', '😙', '😚', '😋', '😛', '😝', '😜', '🤪', '🤨', '🧐', '🤓', '😎', '🤩', '🥳', '😏', '😒', '😞', '😔', '😟', '😕', '🙁', '☹️', '😣', '😖', '😫', '😩', '🥺', '😢', '😭', '😤', '😠', '😡', '🤬', '🤯', '😳', '🥵', '🥶', '😱', '😨', '😰', '😥', '😓', '🤗', '🤔', '🤭', '🤫', '🤥', '😶', '😐', '😑', '😬', '🙄', '😯', '😦', '😧', '😮', '😲', '🥱', '😴', '🤤', '😪', '😵', '🤐', '🥴', '🤢', '🤮', '🤧', '😷', '🤒', '🤕', '🤑', '🤠', '😈', '👿', '👹', '👺', '🤡', '💩', '👻', '💀', '☠️', '👽', '👾', '🤖', '🎃', '😺', '😸', '😹', '😻', '😼', '😽', '🙀', '😿', '😾'],
+        'People': ['👋', '🤚', '🖐', '✋', '🖖', '👌', '🤌', '🤏', '✌️', '🤞', '🤟', '🤘', '🤙', '👈', '👉', '👆', '🖕', '👇', '☝️', '👍', '👎', '✊', '👊', '🤛', '🤜', '👏', '🙌', '👐', '🤲', '🤝', '🙏', '✍️', '💅', '🤳', '💪', '🦾', '🦵', '🦿', '🦶', '👂', '🦻', '👃', '🧠', '🫀', '🫁', '🦷', '🦴', '👀', '👁', '👅', '👄', '👶', '🧒', '👦', '👧', '🧑', '👱', '👨', '🧔', '👨‍🦰', '👨‍🦱', '👨‍🦳', '👨‍🦲', '👩', '👩‍🦰', '🧑‍🦰', '👩‍🦱', '🧑‍🦱', '👩‍🦳', '🧑‍🦳', '👩‍🦲', '🧑‍🦲', '👱‍♀️', '👱‍♂️', '🧓', '👴', '👵', '🙍', '🙎', '🙅', '🙆', '💁', '🙋', '🧏', '🙇', '🤦', '🤷', '👮', '🕵', '💂', '🥷', '👷', '🤴', '👸', '👳', '👲', '🧕', '🤵', '👰', '🤰', '🤱', '👼', '🎅', '🤶', '🦸', '🦹', '🧙', '🧚', '🧛', '🧜', '🧝', '🧞', '🧟', '💆', '💇', '🚶', '🧍', '🧎', '🏃', '💃', '🕺', '🕴', '👯', '🧖', '🧗', '🤺', '🏇', '⛷', '🏂', '🏌', '🏄', '🚣', '🏊', '⛹', '🏋', '🚴', '🚵', '🤸', '𤼬', '🤽', '🤾', '🤹', '🧘'],
+        'Animals': ['🙈', '🙉', '🙊', '🐵', '🐒', '🦍', '🦧', '🐶', '🐕', '🦮', '🐕‍🦺', '🐩', '🐺', '🦊', '🦝', '🐱', '🐈', '🐈‍⬛', '🦁', '🐯', '🐅', '🐆', '🐴', '🐎', '🦄', '🦓', '🦌', '🦬', '🐮', '🐂', '🐃', '🐄', '🐷', '🐖', '🐗', '🐽', '🐏', '🐑', '🐐', '🐪', '🐫', '🦙', '🦒', '🐘', '🦣', '🦏', '🦛', '🐭', '🐁', '🐀', '🐹', '🐰', '🐇', '🐿', '🦫', '🦔', '🦇', '🐻', '🐻‍❄️', '🐨', '🐼', '🦥', '🦦', '🦨', '🦘', '🦡', '🐾', '🦃', '🐔', '🐓', '🐣', '🐤', '🐥', '🐦', '🐧', '🕊', '🦅', '🦆', '🦢', '🦉', '🦤', '🪶', '🐸', '🐊', '🐢', '🦎', '🐍', '🐲', '🐉', '🦕', '🦖', '🐳', '🐋', '🐬', '🦭', '🐟', '🐠', '🐡', '🦈', '🐙', '🐚', '🐌', '🦋', '🐛', '🐜', '🐝', '🪲', '🐞', '🦗', '🪳', '🕷', '🕸', '🦂', '🦟', '🪰', '🪱', '🦠'],
+        'Food': ['🍏', '🍎', '🍐', '🍊', '🍋', '🍌', '🍉', '🍇', '🍓', '🫐', '🍈', '🍒', '🍑', '🥭', '🍍', '🥥', '🥝', '🍅', '🍆', '🥑', '🥦', '🥬', '🥒', '🌶', '🫑', '🌽', '🥕', '🫒', '🧄', '🧅', '🥔', '🍠', '🥐', '🥯', '🍞', '🥖', '🥨', '🧀', '🥚', '🍳', '🧈', '🥞', '🧇', '🥓', '🥩', '🍗', '🍖', '🦴', '🌭', '🍔', '🍟', '🍕', '🫓', '🥪', '🥙', '🧆', '🌮', '🌯', '🫔', '🥗', '🥘', '🫕', '🥫', '🍝', '🍜', '🍲', '🍛', '🍣', '🍱', '🥟', '🦪', '🍤', '🍙', '🍚', '🍘', '🍥', '🥠', '🥮', '🍢', '🍡', '🍧', '🍨', '🍦', '🥧', '🧁', '🍰', '🎂', '🍮', '🍭', '🍬', '🍫', '🍿', '🍩', '🍪', '🌰', '🥜', '🍯', '🥛', '🍼', '☕️', '🫖', '🍵', '🍶', '🍾', '🍷', '🍸', '🍹', '🍺', '🍻', '🥂', '🥃', '🥤', '🧋', '🧃', '🧉', '🧊', '🥢', '🍽', '🍴', '🥄'],
+        'Places': ['🚗', '🚕', '🚙', '🚌', '🚎', '🏎', '🚓', '🚑', '🚒', '🚐', '🛻', '🚚', '🚛', '🚜', '🛵', '🚲', '🛴', '🛹', '🛼', '🚏', '🛣', '🛤', '⛽️', '🚨', '🚔', '🚍', '🚘', '🚖', '🚡', '🚠', '🚟', '🚃', '🚋', '🚞', '🚝', '🚄', '🚅', '🚈', '🚂', '🚆', '🚇', '🚊', '🚉', '✈️', '🛫', '🛬', '💺', '🛰', '🚀', '🛸', '🚁', '🛶', '⛵️', '🚤', '🛥', '🛳', '⛴', '🚢', '⚓️', '🚧', '🗼', '🏰', '🏯', '🏟', '🎡', '🎢', '🎠', '⛲️', '⛱', '🏖', '🏝', '🏜', '🌋', '⛰', '🏔', '🗻', '🏕', '⛺️', '🏠', '🏡', '🏘', '🏚', '🏗', '🏭', '🏢', '🏬', '🏣', '🏤', '🏥', '🏦', '🏨', '🏪', '🏫', '🏩', '💒', '🏛', '⛪️', '🕌', '🕍', '🛕', '🕋', '⛩', '🗾', '🎑', '🏞', '🌅', '🌄', '🌠', '🎇', '🎆', '🌇', '🌆', '🏙', '🌃', '🌌', '🌉', '🌁'],
+        'Activities': ['⚽️', '🏀', '🏈', '⚾️', '🥎', '🎾', '🏐', '🏉', '🥏', '🎱', '🪀', '🏓', '🏸', '🏒', '🏑', '🥍', '🏏', '🪃', '🥅', '⛳️', '🪁', '🏹', '🎣', '🤿', '🥊', '🥋', '🎽', '🛹', '🛷', '⛸', '🥌', '🎿', '🎯', '🎰', '🎮', '🧩', '♟', '🎭', '🎨', '🎬', '🎤', '🎧', '🎼', '🎹', '🥁', '🪘', '🎷', '🎺', '🪗', '🎸', '🪕', '🎻', '🎲'],
+        'Objects': ['📱', '💻', '🖥', '🖨', '🖱', '🕹', '💾', '💿', '📀', '📼', '📷', '📹', '📺', '📻', '⏰', '💡', '🔦', '🔌', '🔋', '📡', '🔭', '🔬', '🧰', '🔨', '🔧', '⚙️', '⚖️', '🔗', '⛓', '🪝', '📎', '📌', '📍', '✂️', '🖊', '🖋', '✒️', '🖌', '🖍', '📝', '📁', '📂', '📅', '🗑', '🔑', '🗝', '🛋', '🚽', '🚿', '🛁', '🪒', '🧴', '🧽', '🧹', '🧺', '🧻', '🧼', '🚬', '💣', '🔫', '🔪', '💊', '💉', '🩸', '🧬', '🦠', '🧫', '🧪', '🌡', '🏷', '🔖', '💰', '💴', '💵', '💶', '💷', '💸', '💳', '🧾', '✉️', '📧', '📨', '📤', '📥', '📦', '📫', '📪', '📬', '📭', '📮', '📜', '📃', '📄', '📑', '📊', '📈', '📉', '🗒', '🗓', '📇', '🗃', '🗳', '🗄', '📋', '🗞', '📰', '📓', '📔', '📒', '📕', '📗', '📘', '📙', '📚', '📖', '🔗'],
+        'Symbols': ['❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍', '🤎', '💔', '❣️', '💕', '💞', '💓', '💗', '💖', '💘', '💝', '💟', '☮️', '✝️', '☪️', '🕉', '☸️', '✡️', '🔯', '🕎', '☯️', '☦️', '🛐', '⛎', '♈️', '♉️', '♊️', '♋️', '♌️', '♍️', '♎️', '♏️', '♐️', '♑️', '♒️', '♓️', '🆔', '⚛️', '🉑', '☢️', '☣️', '📴', '📳', '🈶', '🈚️', '🈸', '🈺', '🈷️', '✴️', '🆚', '💮', '🉐', '㊙️', '㊗️', '🈴', '🈵', '🈹', '🈲', '🅰️', '🅱️', '🆎', '🆑', '🅾️', '🆘', '❌', '⭕️', '🛑', '⛔️', '📛', '🚫', '💯', '💢', '♨️', '🚷', '🚯', '🚳', '🚱', '🔞', '📵', '🚭', '❗️', '❕', '❓', '❔', '‼️', '⁉️', '🔅', '🔆', '〽️', '⚠️', '🚸', '🔱', '⚜️', '🔰', '♻️', '✅', '🈯️', '💹', '❇️', '✳️', '❎', '🌐', '💠', 'Ⓜ️', '🌀', '💤', '🏧', '🚾', '♿️', '🅿️', '🛗', '🈳', '🈂️', '🛂', '🛃', '🛄', '🛅', '🚹', '🚺', '🚼', '🚻', '🚮', '🎦', '📶', '🈁', '🔣', 'ℹ️', '🔤', '🔡', '🔠', '🆖', '🆗', '🆙', '🆒', '🆕', '🆓', '0️⃣', '1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣', '🔟', '🔢', '#️⃣', '*️⃣', '⏏️', '▶️', '⏸', '⏯', '⏹', '⏺', '⏭', '⏮', '⏩', '⏪', '⏫', '⏬', '◀️', '🔼', '🔽', '➡️', '⬅️', '⬆️', '⬇️', '↗️', '↘️', '↙️', '↖️', '↕️', '↔️', '↪️', '↩️', '⤴️', '⤵️', '🔀', '🔁', '🔂', '🔄', '🔃', '🎵', '🎶', '➕', '➖', '➗', '✖️', '♾', '💲', '💱', '™️', '©️', '®️', '〰️', '➰', '➿', '🔚', '🔙', '🔛', '🔝', '🔜', '✔️', '☑️', '🔘', '🔴', '🟠', '🟡', '🟢', '🔵', '🟣', '⚫️', '⚪️', '🟤', '🔺', '🔻', '🔸', '🔹', '🔶', '🔷', '🔳', '🔲', '▪️', '▫️', '◾️', '◽️', '◼️', '◻️', '🟥', '🟧', '🟨', '🟩', '🟦', '🟪', '⬛️', '⬜️', '🟫', '🔈', '🔇', '🔉', '🔊', '🔔', '🔕', '📣', '📢', '👁‍🗨', '💬', '💭', '🗯', '♠️', '♣️', '♥️', '♦️', '🃏', '🎴', '🀄️', '🕐', '🕑', '🕒', '🕓', '🕔', '🕕', '🕖', '🕗', '🕘', '🕙', '🕚', '🕛', '🕜', '🕝', '🕞', '🕟', '🕠', '🕡', '🕢', '🕣', '🕤', '🕥', '🕦', '🕧'],
+        'Flags': ['🏁', '🚩', '🎌', '🏴', '🏳️', '🏳️‍🌈', '🏳️‍⚧️', '🏴‍☠️', '🇦🇨', '🇦🇩', '🇦🇪', '🇦🇫', '🇦🇬', '🇦🇮', '🇦🇱', '🇦🇲', '🇦🇴', '🇦🇶', '🇦🇷', '🇦🇸', '🇦🇹', '🇦🇺', '🇦🇼', '🇦🇽', '🇦🇿', '🇧🇦', '🇧🇧', '🇧🇩', '🇧🇪', '🇧🇫', '🇧🇬', '🇧🇭', '🇧🇮', '🇧🇯', '🇧🇱', '🇧🇲', '🇧🇳', '🇧🇴', '🇧🇶', '🇧🇷', '🇧🇸', '🇧🇹', '🇧🇻', '🇧🇼', '🇧🇾', '🇧🇿', '🇨🇦', '🇨🇨', '🇨🇩', '🇨🇫', '🇨🇬', '🇨🇭', '🇨🇮', '🇨🇰', '🇨🇱', '🇨🇲', '🇨🇳', '🇨🇴', '🇨🇵', '🇨🇷', '🇨🇺', '🇨🇻', '🇨🇼', '🇨🇽', '🇨🇾', '🇨🇿', '🇩🇪', '🇩🇬', '🇩🇯', '🇩🇰', '🇩🇲', '🇩🇴', '🇩🇿', '🇪🇦', '🇪🇨', '🇪🇪', '🇪🇬', '🇪🇭', '🇪🇷', '🇪🇸', '🇪🇹', '🇪🇺', '🇫🇮', '🇫🇯', '🇫🇰', '🇫🇲', '🇫🇴', '🇫🇷', '🇬🇦', '🇬🇧', '🇬🇩', '🇬🇪', '🇬🇫', '🇬🇬', '🇬🇭', '🇬🇮', '🇬🇱', '🇬🇲', '🇬🇳', '🇬🇵', '🇬🇶', '🇬🇷', '🇬🇸', '🇬🇹', '🇬🇺', '🇬🇼', '🇬🇾', '🇭🇰', '🇭🇲', '🇭🇳', '🇭🇷', '🇭🇹', '🇭🇺', '🇮🇨', '🇮🇩', '🇮🇪', '🇮🇱', '🇮🇲', '🇮🇳', '🇮🇴', '🇮🇶', '🇮🇷', '🇮🇸', '🇮🇹', '🇯🇪', '🇯🇲', '🇯🇴', '🇯🇵', '🇰🇪', '🇰🇬', '🇰🇭', '🇰🇮', '🇰🇲', '🇰🇳', '🇰🇵', '🇰🇷', '🇰🇼', '🇰🇾', '🇰🇿', '🇱🇦', '🇱🇧', '🇱🇨', '🇱🇮', '🇱🇰', '🇱🇷', '🇱🇸', '🇱🇹', '🇱🇺', '🇱🇻', '🇱🇾', '🇲🇦', '🇲🇨', '🇲🇩', '🇲🇪', '🇲🇫', '🇲🇬', '🇲🇭', '🇲🇰', '🇲🇱', '🇲🇲', '🇲🇳', '🇲🇴', '🇲🇵', '🇲🇶', '🇲🇷', '🇲🇸', '🇲🇹', '🇲🇺', '🇲🇻', '🇲🇼', '🇲🇽', '🇲🇾', '🇲🇿', '🇳🇦', '🇳🇨', '🇳🇪', '🇳🇫', '🇳🇬', '🇳🇮', '🇳🇱', '🇳🇴', '🇳🇵', '🇳🇷', '🇳🇺', '🇳🇿', '🇴🇲', '🇵🇦', '🇵🇪', '🇵🇫', '🇵🇬', '🇵🇭', '🇵🇰', '🇵🇱', '🇵🇲', '🇵🇳', '🇵🇷', '🇵🇸', '🇵🇹', '🇵🇼', '🇵🇾', '🇶🇦', '🇷🇪', '🇷🇴', '🇷🇸', '🇷🇺', '🇷🇼', '🇸🇦', '🇸🇧', '🇸🇨', '🇸🇩', '🇸🇪', '🇸🇬', '🇸🇭', '🇸🇮', '🇸🇯', '🇸🇰', '🇸🇱', '🇸🇲', '🇸🇳', '🇸🇴', '🇸🇷', '🇸🇸', '🇸🇹', '🇸🇻', '🇸🇽', '🇸🇾', '🇸🇿', '🇹🇦', '🇹🇨', '🇹🇩', '🇹🇫', '🇹🇬', '🇹🇭', '🇹🇯', '🇹🇰', '🇹🇱', '🇹🇲', '🇹🇳', '🇹🇴', '🇹🇷', '🇹🇹', '🇹🇻', '🇹🇼', '🇹🇿', '🇺🇦', '🇺🇬', '🇺🇲', '🇺🇳', '🇺🇸', '🇺🇾', '🇺🇿', '🇻🇦', '🇻🇨', '🇻🇪', '🇻🇬', '🇻🇮', '🇻🇳', '🇻🇺', '🇼🇫', '🇼🇸', '🇽🇰', '🇾🇪', '🇾🇹', '🇿🇦', '🇿🇲', '🇿🇼', '🏴󠁧󠁢󠁥󠁮󠁧󠁿', '🏴󠁧󠁢󠁳󠁣󠁴󠁿', '🏴󠁧󠁢󠁷󠁬󠁳󠁿']
+    };
+    const categoryIcons = { 'Smileys': '😀', 'People': '👋', 'Animals': '🐵', 'Food': '🍎', 'Places': '🚗', 'Activities': '⚽️', 'Objects': '💻', 'Symbols': '❤️', 'Flags': '🏁' };
+    function populateEmojis(category) {
+        emojiListContainer.innerHTML = '';
+        emojis[category].forEach(emoji => {
+            const span = document.createElement('span');
+            span.className = 'emoji';
+            span.textContent = emoji;
+            span.onclick = () => { input.value += emoji; emojiPicker.style.display = 'none'; };
+            emojiListContainer.appendChild(span);
+        });
+    }
+    function setupEmojiPicker() {
+        const categories = Object.keys(emojis);
+        categories.forEach(category => {
+            const button = document.createElement('button');
+            button.className = 'emoji-category-button';
+            button.textContent = categoryIcons[category] || category[0];
+            button.title = category;
+            button.dataset.category = category;
+            button.onclick = () => {
+                document.querySelectorAll('.emoji-category-button').forEach(btn => btn.classList.remove('active'));
+                button.classList.add('active');
+                populateEmojis(category);
+            };
+            emojiCategoriesContainer.appendChild(button);
+        });
+        const firstButton = emojiCategoriesContainer.querySelector('.emoji-category-button');
+        if (firstButton) {
+            firstButton.classList.add('active');
+            populateEmojis(firstButton.dataset.category);
+        }
+    }
+    emojiButton.addEventListener('click', (event) => {
+        event.stopPropagation();
+        emojiPicker.style.display = emojiPicker.style.display === 'flex' ? 'none' : 'flex';
+    });
+    document.addEventListener('click', (event) => {
+        if (!emojiPicker.contains(event.target) && event.target !== emojiButton) {
+            emojiPicker.style.display = 'none';
+        }
+    });
+    setupEmojiPicker();
+</script>
+</body>
+</html>
